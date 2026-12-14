@@ -1,5 +1,6 @@
 from peewee import AutoField, CharField, ForeignKeyField
 from playhouse.sqlite_ext import JSONField
+from pydantic import BaseModel
 
 from luna_bench._internal.dao.tables import BenchmarkTable
 from luna_bench._internal.dao.tables.base_table import BaseTable
@@ -12,7 +13,7 @@ class PlotConfigTable(BaseTable):
 
     registered_id = CharField(max_length=255)
 
-    config_data = JSONField(
+    config_data: BaseModel = JSONField(  # type: ignore[assignment]
         json_dumps=lambda x: x.model_dump_json(),
         json_loads=ArbitraryDataDomain.model_validate_json,
     )
