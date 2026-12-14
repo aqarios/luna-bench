@@ -2,6 +2,7 @@ from typing import TYPE_CHECKING
 
 from peewee import AutoField, CharField, ForeignKeyField, ModelSelect
 from playhouse.sqlite_ext import JSONField
+from pydantic import BaseModel
 
 from luna_bench._internal.dao.tables.base_table import BaseTable
 from luna_bench._internal.domain_models.arbitrary_data_domain import ArbitraryDataDomain
@@ -24,7 +25,7 @@ class MetricTable(BaseTable):
         on_delete="CASCADE",
     )
 
-    config_data = JSONField(
+    config_data: BaseModel = JSONField(  # type: ignore[assignment]
         json_dumps=lambda x: x.model_dump_json(),
         json_loads=ArbitraryDataDomain.model_validate_json,
     )

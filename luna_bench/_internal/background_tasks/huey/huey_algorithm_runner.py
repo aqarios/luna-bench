@@ -24,8 +24,9 @@ from .huey_background_task_client import HueyBackgroundTaskClient
 
 class HueyAlgorithmRunner(BackgroundAlgorithmRunner):
     _logger = BenchLogger.get_logger(__name__)
-    _sync_task = None
-    _async_task = None
+    # The huey task wrappers, created on first use. huey is untyped, so they are Any once set.
+    _sync_task: Any = None
+    _async_task: Any = None
 
     @staticmethod
     @inject
@@ -139,14 +140,12 @@ class HueyAlgorithmRunner(BackgroundAlgorithmRunner):
         model_id: int,
         algorithm_name: str,
     ) -> str:  # pragma: no cover
-        if HueyAlgorithmRunner._sync_task is None:
-            HueyAlgorithmRunner._sync_task = HueyBackgroundTaskClient.huey().task()(
-                HueyAlgorithmRunner._run_sync_huey_task
-            )
+        task = HueyAlgorithmRunner._sync_task
+        if task is None:
+            task = HueyBackgroundTaskClient.huey().task()(HueyAlgorithmRunner._run_sync_huey_task)
+            HueyAlgorithmRunner._sync_task = task
 
-        return str(
-            HueyAlgorithmRunner._sync_task(algorithm, model_id, algorithm_name).id
-        )  # Different type because of the Huey task decorator
+        return str(task(algorithm, model_id, algorithm_name).id)  # Different type because of the Huey task decorator
 
     @staticmethod
     def run_async[T: BaseModel](
@@ -154,13 +153,12 @@ class HueyAlgorithmRunner(BackgroundAlgorithmRunner):
         model_id: int,
         algorithm_name: str,
     ) -> str:  # pragma: no cover
-        if HueyAlgorithmRunner._async_task is None:
-            HueyAlgorithmRunner._async_task = HueyBackgroundTaskClient.huey().task()(
-                HueyAlgorithmRunner._run_async_huey_task
-            )
-        return str(
-            HueyAlgorithmRunner._async_task(algorithm, model_id, algorithm_name).id
-        )  # Different type because of the Huey task decorator
+        task = HueyAlgorithmRunner._async_task
+        if task is None:
+            task = HueyBackgroundTaskClient.huey().task()(HueyAlgorithmRunner._run_async_huey_task)
+            HueyAlgorithmRunner._async_task = task
+
+        return str(task(algorithm, model_id, algorithm_name).id)  # Different type because of the Huey task decorator
 
     @staticmethod
     def retrieve_task_result(

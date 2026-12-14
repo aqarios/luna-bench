@@ -261,7 +261,8 @@ def apply_parameters[T: BaseModel](algorithm: T, parameters: Mapping[str, Any]) 
             raise UnknownParameterPathError(path, name, available)
 
         annotation = type(parent).model_fields[leaf].annotation
-        setattr(parent, leaf, TypeAdapter(annotation).validate_python(value))
+        # A field without an annotation accepts anything, so there is nothing to validate against.
+        setattr(parent, leaf, value if annotation is None else TypeAdapter(annotation).validate_python(value))
 
     return varied
 
