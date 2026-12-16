@@ -98,7 +98,7 @@ class AlgorithmRetrieveAsyncRetrivalDataUcImpl(AlgorithmRetrieveAsyncRetrivalDat
             )
 
     def __call__(
-        self, benchmark: BenchmarkEntity
+        self, benchmark: BenchmarkEntity, *, wait: bool = True
     ) -> Result[None, ModelDecodingError | DataNotExistError | UnknownLunaBenchError | RunAlgorithmRuntimeError]:
         to_retrieve: deque[tuple[AlgorithmEntity, AlgorithmResultEntity]] = deque(
             (a, r)
@@ -106,7 +106,7 @@ class AlgorithmRetrieveAsyncRetrivalDataUcImpl(AlgorithmRetrieveAsyncRetrivalDat
             if isinstance(a.algorithm, BaseAlgorithmAsync)
             for runs in a.results.values()
             for r in runs
-            if r.status == JobStatus.RUNNING and r.task_id is not None
+            if r.status == JobStatus.RUNNING and r.task_id is not None and r.retrival_data is None
         )
 
         while to_retrieve:
@@ -126,9 +126,9 @@ class AlgorithmRetrieveAsyncRetrivalDataUcImpl(AlgorithmRetrieveAsyncRetrivalDat
 
                 if not is_successful(result_applied_solution):
                     return Failure(result_applied_solution.failure())
-            else:
+            elif wait:
                 to_retrieve.append((a, r))
-            if to_retrieve:
+            if wait and to_retrieve:
                 sleep(config.LB_ALGORITHM_INTERNAL_BACKOFF_TIME)
 
         return Success(None)
