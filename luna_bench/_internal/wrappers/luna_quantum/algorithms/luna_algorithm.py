@@ -2,6 +2,7 @@ from abc import ABC
 from typing import Any
 
 from luna_model import Model, Solution
+from luna_quantum import config as luna_quantum_config
 from luna_quantum.client.schemas.enums.status import StatusEnum
 from luna_quantum.solve import SolveJob
 from luna_quantum.solve.domain.abstract import LunaAlgorithm as LunaQuantumAlgorithm
@@ -15,6 +16,7 @@ from luna_bench.custom import BaseAlgorithmAsync
 from luna_bench.custom.types import SolveOutcome
 
 config.LB_LOG_DISABLE_SPINNER = True
+luna_quantum_config.LUNA_LOG_DISABLE_SPINNER = True
 
 
 class LunaData(BaseModel):
