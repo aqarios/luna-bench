@@ -124,3 +124,18 @@ class TestRetrieveAsyncRetrivalData:
                     assert a.results["default_model"][0].solution is None
                     assert a.results["default_model"][0].retrival_data is None
                     assert a.results["default_model"][0].status is JobStatus.RUNNING
+
+    def test_existing_retrieval_data_is_not_polled_again(
+        self, setup_benchmark: SetupBenchmark, mapper: MapperContainer
+    ) -> None:
+        benchmark = self._configure_benchmark(setup_benchmark=setup_benchmark, mapper=mapper)
+        algorithm = next(a for a in benchmark.algorithms if isinstance(a.algorithm, BaseAlgorithmAsync))
+        algorithm.results["default_model"][0].retrival_data = ArbitraryDataDomain()
+        mock_bg_retrieval = MagicMock(spec=BackgroundRetrieveAlgorithmAsyncUc)
+
+        uc = AlgorithmRetrieveAsyncRetrivalDataUcImpl(
+            background_retrieve_async=mock_bg_retrieval, transaction=setup_benchmark.transaction
+        )
+
+        assert is_successful(uc(benchmark=benchmark))
+        mock_bg_retrieval.assert_not_called()

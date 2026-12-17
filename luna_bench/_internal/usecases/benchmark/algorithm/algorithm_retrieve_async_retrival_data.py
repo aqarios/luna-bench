@@ -112,6 +112,10 @@ class AlgorithmRetrieveAsyncRetrivalDataUcImpl(AlgorithmRetrieveAsyncRetrivalDat
         while to_retrieve:
             a, r = to_retrieve.popleft()
 
+            # A task hands out its retrieval data only once, so polling for it again would never end.
+            if r.retrival_data is not None:
+                continue
+
             result: Maybe[
                 Result[
                     BaseModel, ModelDecodingError | DataNotExistError | UnknownLunaBenchError | RunAlgorithmRuntimeError
