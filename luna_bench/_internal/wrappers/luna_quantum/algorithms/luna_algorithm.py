@@ -89,7 +89,7 @@ class LunaAlgorithm(BaseAlgorithmAsync[LunaData], LunaQuantumAlgorithm[IBackend]
         solve_job: SolveJob = SolveJob.get_by_id(retrieval_data.luna_id)
         # See run_async: luna_quantum's Model is a distinct type to mypy but identical at runtime.
         solve_job._model = model  # type: ignore[assignment, unused-ignore] # noqa: SLF001 # need to access private member so luna quantum does not raise a warning
-        solution: Solution | None = solve_job.result()
+        solution: Solution | None = solve_job.result(sleep_time_max=5.0)
 
         if solution:
             # luna-quantum fills `metadata` while polling for the result, so by the time

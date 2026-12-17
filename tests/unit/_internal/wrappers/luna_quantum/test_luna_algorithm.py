@@ -61,7 +61,8 @@ class FakeSolveJob:
         self.solution = solution
         self.metadata = metadata
 
-    def result(self) -> Solution | None:
+    def result(self, sleep_time_max: float) -> Solution | None:
+        assert sleep_time_max == 5.0
         return self.solution
 
 
