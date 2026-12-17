@@ -1,4 +1,5 @@
 from collections import deque
+from collections.abc import Iterator
 from functools import partial
 from time import sleep
 from typing import TYPE_CHECKING
@@ -99,7 +100,7 @@ class AlgorithmRetrieveAsyncRetrivalDataUcImpl(AlgorithmRetrieveAsyncRetrivalDat
 
     def __call__(
         self, benchmark: BenchmarkEntity
-    ) -> Result[None, ModelDecodingError | DataNotExistError | UnknownLunaBenchError | RunAlgorithmRuntimeError]:
+    ) -> Iterator[Result[tuple[AlgorithmEntity, AlgorithmResultEntity], DataNotExistError | UnknownLunaBenchError]]:
         to_retrieve: deque[tuple[AlgorithmEntity, AlgorithmResultEntity]] = deque(
             (a, r)
             for a in benchmark.algorithms
@@ -114,6 +115,7 @@ class AlgorithmRetrieveAsyncRetrivalDataUcImpl(AlgorithmRetrieveAsyncRetrivalDat
 
             # A task hands out its retrieval data only once, so polling for it again would never end.
             if r.retrival_data is not None:
+                yield Success((a, r))
                 continue
 
             result: Maybe[
@@ -129,10 +131,13 @@ class AlgorithmRetrieveAsyncRetrivalDataUcImpl(AlgorithmRetrieveAsyncRetrivalDat
                 )
 
                 if not is_successful(result_applied_solution):
-                    return Failure(result_applied_solution.failure())
+                    self._logger.warning(
+                        f"Failed to store the state of algorithm '{a.name}': {result_applied_solution.failure()}"
+                    )
+                    yield Failure(result_applied_solution.failure())
+                elif r.status == JobStatus.RUNNING:
+                    yield Success((a, r))
             else:
                 to_retrieve.append((a, r))
             if to_retrieve:
                 sleep(config.LB_ALGORITHM_INTERNAL_BACKOFF_TIME)
-
-        return Success(None)
