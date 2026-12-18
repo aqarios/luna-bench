@@ -532,7 +532,7 @@ class TestBenchmarkReset:
         bench.add_model(simple_model("case"))
         bench.add_algorithm("async", MockAsyncAlgorithm())
         assert bench.modelset is not None
-        data = ArbitraryDataDomain(model_name="case")
+        data = ArbitraryDataDomain.model_validate({"model_name": "case"})
         rest_db_each_time.algorithm.set_result(
             bench.name,
             "async",
