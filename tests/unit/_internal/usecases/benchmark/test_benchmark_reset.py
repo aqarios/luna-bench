@@ -6,7 +6,7 @@ from unittest.mock import MagicMock
 
 import pytest
 from returns.pipeline import is_successful
-from returns.result import Failure
+from returns.result import Failure, Success
 
 from luna_bench._internal.domain_models import AlgorithmResultDomain, FeatureResultDomain, MetricResultDomain
 from luna_bench._internal.usecases.benchmark.benchmark_reset import BenchmarkResetUcImpl
@@ -16,10 +16,17 @@ from luna_bench.entities.enums import JobStatus, ResetLevel
 from luna_bench.entities.feature_result_entity import FeatureResultEntity
 from luna_bench.entities.metric_result_entity import MetricResultEntity
 from luna_bench.errors.dao.data_not_exist_error import DataNotExistError
-from tests.unit.fixtures.mock_components import MockAlgorithm, MockFeature, MockMetric
+from tests.unit.fixtures.mock_components import (
+    AsyncReturnData,
+    MockAlgorithm,
+    MockAsyncAlgorithm,
+    MockFeature,
+    MockMetric,
+)
 from tests.utils.luna_model import simple_model
 
 if TYPE_CHECKING:
+    from luna_bench._internal.dao import DaoTransaction
     from luna_bench._internal.usecases.usecase_container import UsecaseContainer
     from tests.unit.fixtures.mock_database import SetupBenchmark
 
@@ -513,6 +520,84 @@ class TestBenchmarkReset:
         assert len(bench.algorithms[0].results) > 0
 
         bench.run(retry_uncompleted=True)
+
+    @pytest.mark.parametrize(("retry", "saved"), [(True, True), (True, False), (False, True)])
+    def test_resume_async_submission(
+        self, bg_algorithm_runner: MagicMock, rest_db_each_time: DaoTransaction, *, retry: bool, saved: bool
+    ) -> None:
+        from luna_bench import Benchmark
+        from luna_bench._internal.domain_models.arbitrary_data_domain import ArbitraryDataDomain
+
+        bench = Benchmark.create("resume")
+        bench.add_model(simple_model("case"))
+        bench.add_algorithm("async", MockAsyncAlgorithm())
+        assert bench.modelset is not None
+        data = ArbitraryDataDomain.model_validate({"model_name": "case"})
+        rest_db_each_time.algorithm.set_result(
+            bench.name,
+            "async",
+            AlgorithmResultDomain(
+                model_id=bench.modelset.models[0].id,
+                status=JobStatus.RUNNING,
+                error=None,
+                task_id="original-task",
+                retrival_data=data if saved else None,
+            ),
+        ).unwrap()
+
+        bg_algorithm_runner.retrieve_task_result.return_value = Success(AsyncReturnData(model_name="case"))
+        Benchmark.load(bench.name).run(retry_uncompleted=retry)
+
+        bg_algorithm_runner.run_async.assert_not_called()
+        if saved:
+            bg_algorithm_runner.retrieve_task_result.assert_not_called()
+        else:
+            bg_algorithm_runner.retrieve_task_result.assert_called_once_with("original-task")
+        run = Benchmark.load(bench.name).get_algorithm("async").results["case"][0]
+        assert run.status == JobStatus.DONE
+        assert run.task_id == "original-task"
+        assert run.retrival_data == data
+
+    def test_resume_async_without_huey_result_resubmits_once(
+        self, bg_algorithm_runner: MagicMock, rest_db_each_time: DaoTransaction
+    ) -> None:
+        """A job that left nothing in Huey cannot be recovered and is submitted again exactly once.
+
+        This is the case when the run was stopped before the consumer ran the task: the
+        result is marked failed while resuming, cleared by the reset, and queued anew.
+        """
+        from unittest.mock import call
+
+        from luna_bench import Benchmark
+
+        bench = Benchmark.create("resume-lost")
+        bench.add_model(simple_model("case"))
+        bench.add_algorithm("async", MockAsyncAlgorithm())
+        assert bench.modelset is not None
+        rest_db_each_time.algorithm.set_result(
+            bench.name,
+            "async",
+            AlgorithmResultDomain(
+                model_id=bench.modelset.models[0].id,
+                status=JobStatus.RUNNING,
+                error=None,
+                task_id="lost-task",
+                retrival_data=None,
+            ),
+        ).unwrap()
+
+        bg_algorithm_runner.run_async.return_value = "new-task"
+        # Nothing for the lost task while resuming; the new task delivers once the consumer runs.
+        bg_algorithm_runner.retrieve_task_result.side_effect = [None, Success(AsyncReturnData(model_name="case"))]
+        Benchmark.load(bench.name).run(retry_uncompleted=True)
+
+        bg_algorithm_runner.run_async.assert_called_once()
+        assert bg_algorithm_runner.retrieve_task_result.call_args_list == [call("lost-task"), call("new-task")]
+        runs = Benchmark.load(bench.name).get_algorithm("async").results["case"]
+        assert len(runs) == 1
+        assert runs[0].status == JobStatus.DONE
+        assert runs[0].task_id == "new-task"
+        assert runs[0].error is None
 
     def test_reset_preserves_live_modelset_handle(
         self,

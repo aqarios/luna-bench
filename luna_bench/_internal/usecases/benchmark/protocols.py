@@ -414,7 +414,7 @@ class AlgorithmRetrieveAsyncRetrivalDataUc(Protocol):
     """Protocol for retrieving async retrieval data from background tasks."""
 
     def __call__(
-        self, benchmark: BenchmarkEntity
+        self, benchmark: BenchmarkEntity, *, wait: bool = True
     ) -> Iterator[Result[tuple[AlgorithmEntity, AlgorithmResultEntity], DataNotExistError | UnknownLunaBenchError]]:
         """Poll async background tasks and store retrieval data on success.
 
@@ -422,6 +422,8 @@ class AlgorithmRetrieveAsyncRetrivalDataUc(Protocol):
         ----------
         benchmark: BenchmarkEntity
             The benchmark whose async tasks to poll.
+        wait: bool
+            If false, check each missing result once without waiting for a worker.
 
         Yields
         ------

@@ -99,7 +99,7 @@ class AlgorithmRetrieveAsyncRetrivalDataUcImpl(AlgorithmRetrieveAsyncRetrivalDat
             )
 
     def __call__(
-        self, benchmark: BenchmarkEntity
+        self, benchmark: BenchmarkEntity, *, wait: bool = True
     ) -> Iterator[Result[tuple[AlgorithmEntity, AlgorithmResultEntity], DataNotExistError | UnknownLunaBenchError]]:
         to_retrieve: deque[tuple[AlgorithmEntity, AlgorithmResultEntity]] = deque(
             (a, r)
@@ -137,7 +137,7 @@ class AlgorithmRetrieveAsyncRetrivalDataUcImpl(AlgorithmRetrieveAsyncRetrivalDat
                     yield Failure(result_applied_solution.failure())
                 elif r.status == JobStatus.RUNNING:
                     yield Success((a, r))
-            else:
+            elif wait:
                 to_retrieve.append((a, r))
-            if to_retrieve:
+            if wait and to_retrieve:
                 sleep(config.LB_ALGORITHM_INTERNAL_BACKOFF_TIME)
