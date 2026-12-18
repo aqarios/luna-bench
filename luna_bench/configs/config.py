@@ -3,7 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Literal
 
-from pydantic import field_validator
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings
 
 from luna_bench.logging.log_level import LogLevel
@@ -21,6 +21,8 @@ class Config(BaseSettings):
         Override the automatically detected worker type for Huey background tasks.
         Valid values: "process", "thread", or "greenlet". If not set, the worker type
         is auto-detected based on the operating system (process for Unix/Linux, thread for Windows).
+    LB_ASYNC_FETCH_CONCURRENCY : int
+        How many results of asynchronous algorithms are fetched at the same time.
     """
 
     LB_DB_CONNECTION_STRING: str = ""
@@ -29,6 +31,7 @@ class Config(BaseSettings):
     LB_ALGORITHM_INTERNAL_BACKOFF_TIME: float = 0.001
 
     LB_ASYNC_WORKER_COUNT: int = 2
+    LB_ASYNC_FETCH_CONCURRENCY: int = Field(default=5, ge=1)
 
     LB_LOG_DEFAULT_LEVEL: LogLevel = LogLevel.INFO
     LB_LOG_DISABLE_SPINNER: bool = False

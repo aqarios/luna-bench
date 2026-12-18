@@ -4,6 +4,7 @@ from unittest.mock import patch
 import pytest
 from luna_model import Model, Solution
 from luna_quantum import LunaSolve
+from luna_quantum import config as luna_quantum_config
 from luna_quantum.client.schemas.enums.status import StatusEnum
 from luna_quantum.solve import SolveJob
 from luna_quantum.solve.interfaces.backend_i import IBackend
@@ -60,7 +61,8 @@ class FakeSolveJob:
         self.solution = solution
         self.metadata = metadata
 
-    def result(self) -> Solution | None:
+    def result(self, sleep_time_max: float) -> Solution | None:
+        assert sleep_time_max == 5.0
         return self.solution
 
 
@@ -187,6 +189,9 @@ class TestLunaAlgorithm:
 
         assert is_successful(result)
         assert result.unwrap() == (solution, metadata)
+
+    def test_luna_quantum_spinner_is_disabled(self) -> None:
+        assert luna_quantum_config.LUNA_LOG_DISABLE_SPINNER
 
     def test_data_type(self, demo_algorithm: FakeLunaAlgorithm) -> None:
         assert demo_algorithm.model_type == LunaData

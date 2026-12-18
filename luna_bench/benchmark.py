@@ -1260,7 +1260,9 @@ class Benchmark(BenchmarkEntity):
     def run_algorithms(self) -> None:
         """Calculate all configured features for all models of this benchmark."""
         benchmark_run_algorithms = self.__run_algorithm_uc()
-        result: Result[None, RunAlgorithmMissingError | RunModelsetMissingError] = benchmark_run_algorithms(self)
+        result: Result[
+            None, RunAlgorithmMissingError | RunModelsetMissingError | DataNotExistError | UnknownLunaBenchError
+        ] = benchmark_run_algorithms(self)
 
         if not is_successful(result):
             error = result.failure()

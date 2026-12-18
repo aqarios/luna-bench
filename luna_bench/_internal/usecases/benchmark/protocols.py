@@ -1,3 +1,4 @@
+from collections.abc import Iterable, Iterator
 from typing import Any, Protocol
 
 from pydantic import BaseModel, ValidationError
@@ -9,6 +10,7 @@ from luna_bench._internal.domain_models.algorithm_type_enum import AlgorithmType
 from luna_bench.custom import BaseAlgorithmAsync, BaseAlgorithmSync, BaseFeature, BaseMetric, BasePlot, Exporter
 from luna_bench.entities import (
     AlgorithmEntity,
+    AlgorithmResultEntity,
     BenchmarkEntity,
     MetricEntity,
     ModelMetadataEntity,
@@ -343,7 +345,7 @@ class AlgorithmRunUc(Protocol):
 
     def __call__(
         self, benchmark: BenchmarkEntity, algorithm: AlgorithmEntity | None = None
-    ) -> Result[None, RunAlgorithmMissingError | RunModelsetMissingError]:
+    ) -> Result[None, RunAlgorithmMissingError | RunModelsetMissingError | DataNotExistError | UnknownLunaBenchError]:
         """Orchestrate the full algorithm run pipeline: dispatch sync/async, poll results.
 
         Parameters
@@ -355,9 +357,9 @@ class AlgorithmRunUc(Protocol):
 
         Returns
         -------
-        Result[None, RunAlgorithmMissingError | RunModelsetMissingError]
-            None on success, or an error if no algorithm is found or the modelset
-            is missing.
+        Result[None, RunAlgorithmMissingError | RunModelsetMissingError | DataNotExistError | UnknownLunaBenchError]
+            None on success, or an error if no algorithm is found, the modelset
+            is missing, or a result of an asynchronous algorithm could not be stored.
         """
 
 
@@ -413,7 +415,7 @@ class AlgorithmRetrieveAsyncRetrivalDataUc(Protocol):
 
     def __call__(
         self, benchmark: BenchmarkEntity, *, wait: bool = True
-    ) -> Result[None, ModelDecodingError | DataNotExistError | UnknownLunaBenchError | RunAlgorithmRuntimeError]:
+    ) -> Iterator[Result[tuple[AlgorithmEntity, AlgorithmResultEntity], DataNotExistError | UnknownLunaBenchError]]:
         """Poll async background tasks and store retrieval data on success.
 
         Parameters
@@ -423,11 +425,12 @@ class AlgorithmRetrieveAsyncRetrivalDataUc(Protocol):
         wait: bool
             If false, check each missing result once without waiting for a worker.
 
-        Returns
-        -------
-        Result[None, ModelDecodingError | DataNotExistError | UnknownLunaBenchError | RunAlgorithmRuntimeError]
-            None on success, or an error if model decoding fails, data is missing,
-            a runtime error occurs, or an unexpected error occurs.
+        Yields
+        ------
+        Result[tuple[AlgorithmEntity, AlgorithmResultEntity], DataNotExistError | UnknownLunaBenchError]
+            Each result as soon as its retrieval data is stored, or an error if
+            storing it fails. A result whose background task failed is stored as
+            failed and not yielded.
         """
 
 
@@ -435,20 +438,26 @@ class AlgorithmRetrieveAsyncSolutionsUc(Protocol):
     """Protocol for retrieving async algorithm solutions."""
 
     def __call__(
-        self, benchmark: BenchmarkEntity
-    ) -> Result[None, RunAlgorithmMissingError | RunModelsetMissingError | DataNotExistError | UnknownLunaBenchError]:
-        """For each RUNNING async result, load the model and call ``algorithm.fetch_result(model, retrival_data)``.
+        self,
+        benchmark: BenchmarkEntity,
+        retrieved: Iterable[
+            Result[tuple[AlgorithmEntity, AlgorithmResultEntity], DataNotExistError | UnknownLunaBenchError]
+        ],
+    ) -> Result[None, DataNotExistError | UnknownLunaBenchError]:
+        """Call ``algorithm.fetch_result(model, retrival_data)`` for each retrieved result, several at a time.
 
         Parameters
         ----------
         benchmark: BenchmarkEntity
             The benchmark whose async solutions are to retrieve.
+        retrieved: Iterable[Result[tuple[AlgorithmEntity, AlgorithmResultEntity], ...]]
+            The results to fetch, as yielded by ``AlgorithmRetrieveAsyncRetrivalDataUc``.
 
         Returns
         -------
-        Result[None, RunAlgorithmMissingError | RunModelsetMissingError | DataNotExistError | UnknownLunaBenchError]
-            None on success, or an error if algorithms are missing, the modelset
-            is missing, data does not exist, or an unexpected error occurs.
+        Result[None, DataNotExistError | UnknownLunaBenchError]
+            None on success, or the last error from storing retrieval data or a result. A result
+            that could not be fetched is stored as failed and is not returned as an error.
         """
 
 

@@ -58,6 +58,8 @@ class BaseAlgorithmAsync[T_co](ABC, RegisterableComponent, metaclass=RegisteredC
         """
         Fetch the result of the algorithm.
 
+        Called from several threads at the same time, once per result.
+
         Parameters
         ----------
         model: Model
