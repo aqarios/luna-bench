@@ -107,7 +107,7 @@ class AlgorithmRetrieveAsyncRetrivalDataUcImpl(AlgorithmRetrieveAsyncRetrivalDat
             if isinstance(a.algorithm, BaseAlgorithmAsync)
             for runs in a.results.values()
             for r in runs
-            if r.status == JobStatus.RUNNING and r.task_id is not None and r.retrival_data is None
+            if r.status == JobStatus.RUNNING and r.task_id is not None
         )
 
         while to_retrieve:

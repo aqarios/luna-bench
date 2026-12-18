@@ -1347,13 +1347,13 @@ class Benchmark(BenchmarkEntity):
             UsecaseContainer.benchmark_algorithm_retrieve_async_solution_data_uc
         ],
     ) -> None:
-        """Recover saved jobs and any submissions already returned by Huey before resetting."""
-        # The consumer has not started yet. Waiting here could block forever.
-        data = retrieve_data(self, wait=False)
-        if not is_successful(data):
-            raise RuntimeError(data.failure())
+        """Recover saved jobs and any submissions already returned by Huey before resetting.
 
-        solutions = retrieve_solutions(self)
+        Results that cannot be recovered stay RUNNING and are cleared by the following reset.
+        """
+        # The consumer has not started yet. Waiting here could block forever.
+        retrieved = retrieve_data(self, wait=False)
+        solutions = retrieve_solutions(self, retrieved=retrieved)
         if not is_successful(solutions):
             raise RuntimeError(solutions.failure())
 

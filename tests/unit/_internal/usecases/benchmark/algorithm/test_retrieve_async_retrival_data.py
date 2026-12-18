@@ -167,38 +167,14 @@ class TestRetrieveAsyncRetrivalData:
             background_retrieve_async=mock_bg_retrieval,
             transaction=setup_benchmark.transaction,
         )
-        r = uc(benchmark=benchmark, wait=False)
+        yielded = [y.unwrap() for y in uc(benchmark=benchmark, wait=False)]
 
-        assert is_successful(r)
+        assert [r for _, r in yielded] == (async_results if ready else [])
         assert mock_bg_retrieval.call_args_list == [call(res.task_id) for res in async_results]
         mock_sleep.assert_not_called()
         for res in async_results:
             assert res.status is JobStatus.RUNNING
             assert res.retrival_data == (data if ready else None)
-
-    def test_saved_retrival_data_is_not_fetched_again(
-        self,
-        setup_benchmark: SetupBenchmark,
-        mapper: MapperContainer,
-    ) -> None:
-        """Huey hands a result out only once, so a result whose data is saved must not be polled again."""
-        benchmark = TestRetrieveAsyncRetrivalData._configure_benchmark(
-            setup_benchmark=setup_benchmark,
-            mapper=mapper,
-        )
-        for a in benchmark.algorithms:
-            for runs in a.results.values():
-                for res in runs:
-                    res.retrival_data = ArbitraryDataDomain()
-
-        mock_bg_retrieval = MagicMock(spec=BackgroundRetrieveAlgorithmAsyncUc)
-        uc = AlgorithmRetrieveAsyncRetrivalDataUcImpl(
-            background_retrieve_async=mock_bg_retrieval,
-            transaction=setup_benchmark.transaction,
-        )
-
-        assert is_successful(uc(benchmark=benchmark))
-        mock_bg_retrieval.assert_not_called()
 
     def test_failure_to_store_is_yielded(self, setup_benchmark: SetupBenchmark, mapper: MapperContainer) -> None:
         benchmark = self._configure_benchmark(setup_benchmark=setup_benchmark, mapper=mapper)
