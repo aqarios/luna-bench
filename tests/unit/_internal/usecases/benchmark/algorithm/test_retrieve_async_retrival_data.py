@@ -97,11 +97,13 @@ class TestRetrieveAsyncRetrivalData:
             transaction=setup_benchmark.transaction,
         )
 
-        r: Result[None, ModelDecodingError | DataNotExistError | UnknownLunaBenchError | RunAlgorithmRuntimeError] = uc(
-            benchmark=benchmark
-        )
+        retrieved = [r.unwrap() for r in uc(benchmark=benchmark)]
 
-        assert is_successful(r)
+        assert retrieved == [
+            (a, a.results["default_model"][0])
+            for a in benchmark.algorithms
+            if isinstance(a.algorithm, BaseAlgorithmAsync) and is_successful(exp)
+        ]
 
         # Check user model set correct
         for a in benchmark.algorithms:
@@ -124,3 +126,36 @@ class TestRetrieveAsyncRetrivalData:
                     assert a.results["default_model"][0].solution is None
                     assert a.results["default_model"][0].retrival_data is None
                     assert a.results["default_model"][0].status is JobStatus.RUNNING
+
+    def test_failure_to_store_is_yielded(self, setup_benchmark: SetupBenchmark, mapper: MapperContainer) -> None:
+        benchmark = self._configure_benchmark(setup_benchmark=setup_benchmark, mapper=mapper)
+        benchmark.name = "missing"
+        algorithm = next(a for a in benchmark.algorithms if isinstance(a.algorithm, BaseAlgorithmAsync))
+        result = algorithm.results["default_model"][0]
+        algorithm.results = {"default_model": [result, result.model_copy(update={"repetition": 1})]}
+        mock_bg_retrieval = MagicMock(spec=BackgroundRetrieveAlgorithmAsyncUc)
+        mock_bg_retrieval.return_value = Some(Success(ArbitraryDataDomain()))
+
+        uc = AlgorithmRetrieveAsyncRetrivalDataUcImpl(
+            background_retrieve_async=mock_bg_retrieval, transaction=setup_benchmark.transaction
+        )
+        results = list(uc(benchmark=benchmark))
+
+        assert len(results) == len(algorithm.results["default_model"])
+        assert all(isinstance(r.failure(), DataNotExistError) for r in results)
+
+    def test_existing_retrieval_data_is_not_polled_again(
+        self, setup_benchmark: SetupBenchmark, mapper: MapperContainer
+    ) -> None:
+        benchmark = self._configure_benchmark(setup_benchmark=setup_benchmark, mapper=mapper)
+        algorithm = next(a for a in benchmark.algorithms if isinstance(a.algorithm, BaseAlgorithmAsync))
+        result = algorithm.results["default_model"][0]
+        result.retrival_data = ArbitraryDataDomain()
+        mock_bg_retrieval = MagicMock(spec=BackgroundRetrieveAlgorithmAsyncUc)
+
+        uc = AlgorithmRetrieveAsyncRetrivalDataUcImpl(
+            background_retrieve_async=mock_bg_retrieval, transaction=setup_benchmark.transaction
+        )
+
+        assert [r.unwrap() for r in uc(benchmark=benchmark)] == [(algorithm, result)]
+        mock_bg_retrieval.assert_not_called()

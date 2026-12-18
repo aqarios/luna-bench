@@ -1,6 +1,6 @@
 from dependency_injector.wiring import Provide
 from returns.pipeline import is_successful
-from returns.result import Failure, Result, Success
+from returns.result import Failure, Result
 
 from luna_bench._internal.background_tasks import BackgroundTaskContainer
 from luna_bench._internal.background_tasks.protocols import BackgroundTaskClient
@@ -15,8 +15,10 @@ from luna_bench._internal.usecases.benchmark.protocols import (
 )
 from luna_bench.configs.config import config
 from luna_bench.entities import AlgorithmEntity, BenchmarkEntity
+from luna_bench.errors.dao.data_not_exist_error import DataNotExistError
 from luna_bench.errors.run_errors.run_algorithm_missing_error import RunAlgorithmMissingError
 from luna_bench.errors.run_errors.run_modelset_missing_error import RunModelsetMissingError
+from luna_bench.errors.unknown_error import UnknownLunaBenchError
 from luna_bench.logging import BenchLogger
 
 
@@ -64,7 +66,7 @@ class AlgorithmRunUcImpl(AlgorithmRunUc):
 
     def __call__(
         self, benchmark: BenchmarkEntity, algorithm: AlgorithmEntity | None = None
-    ) -> Result[None, RunAlgorithmMissingError | RunModelsetMissingError]:
+    ) -> Result[None, RunAlgorithmMissingError | RunModelsetMissingError | DataNotExistError | UnknownLunaBenchError]:
         result_sync = self._algorithm_filter(benchmark, algorithm_type=AlgorithmType.SYNC, algorithm=algorithm)
         result_async = self._algorithm_filter(benchmark, algorithm_type=AlgorithmType.ASYNC, algorithm=algorithm)
 
@@ -90,8 +92,6 @@ class AlgorithmRunUcImpl(AlgorithmRunUc):
 
         with self._bg_task_client.consumer():
             self._retrieve_sync(benchmark=benchmark)
-            self._retrieve_async_retrieval_data(benchmark=benchmark)
+            retrieved = self._retrieve_async_retrieval_data(benchmark=benchmark)
 
-            self._retrieve_async_solution_data(benchmark=benchmark)
-
-        return Success(None)
+            return self._retrieve_async_solution_data(benchmark=benchmark, retrieved=retrieved)
