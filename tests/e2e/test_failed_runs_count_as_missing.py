@@ -157,7 +157,16 @@ def _onboarding_benchmark(name: str, *, qaoa_qubits: int = SIMULATOR_QUBITS) -> 
     return benchmark
 
 
-def _figure(benchmark: Benchmark, filename: str) -> Path:
+def _saved_figure(filename: str, title: str = "") -> Figure:
+    """Return the figure options of a test plot: written to disk, never opened in a window.
+
+    ``Figure.show`` is on by default, which opens every figure on screen during a test
+    run. The figures are only meant to be looked at afterwards, in :data:`PLOT_ROOT`.
+    """
+    return Figure(filename=filename, title=title, show=False)
+
+
+def _figure_path(benchmark: Benchmark, filename: str) -> Path:
     return Path(benchmark.data_dir_plots or "") / f"{filename}.png"
 
 
@@ -171,11 +180,13 @@ class TestFailedRunsCountAsMissing:
         benchmark = _onboarding_benchmark("onboarding_mark")
         benchmark.add_plot(
             "feasibility_mark",
-            FeasibilityRatioPlot(figure=Figure(filename="feasibility_ratio_mark", title="Missing: mark (default)")),
+            FeasibilityRatioPlot(figure=_saved_figure("feasibility_ratio_mark", "Missing: mark (default)")),
         )
         benchmark.add_plot(
             "feasibility_vs_size",
-            FeasibilityRatioVsVarNumberPlot(figure=Figure(filename="feasibility_ratio_vs_size_mark")),
+            FeasibilityRatioVsVarNumberPlot(
+                figure=_saved_figure("feasibility_ratio_vs_size_mark", "Feasibility Ratio vs Model Size")
+            ),
         )
 
         benchmark.run()
@@ -195,8 +206,8 @@ class TestFailedRunsCountAsMissing:
         # What the figures mark: six missing for QAOA, nothing for the exact solver.
         assert counted_missing["feasibility_ratio_mark"] == {("qaoa", ""): 6}
         assert sum(counted_missing["feasibility_ratio_vs_size_mark"].values()) == 6
-        assert _figure(benchmark, "feasibility_ratio_mark").is_file()
-        assert _figure(benchmark, "feasibility_ratio_vs_size_mark").is_file()
+        assert _figure_path(benchmark, "feasibility_ratio_mark").is_file()
+        assert _figure_path(benchmark, "feasibility_ratio_vs_size_mark").is_file()
 
     def test_qaoa_without_a_single_successful_run_keeps_its_place(
         self, plot_root: Path, counted_missing: dict[str, dict[tuple[str, str], int]]
@@ -206,16 +217,14 @@ class TestFailedRunsCountAsMissing:
         benchmark = _onboarding_benchmark("onboarding_all_failed", qaoa_qubits=2)
         benchmark.add_plot(
             "feasibility_all_failed",
-            FeasibilityRatioPlot(
-                figure=Figure(filename="feasibility_ratio_all_failed", title="QAOA failed on every instance")
-            ),
+            FeasibilityRatioPlot(figure=_saved_figure("feasibility_ratio_all_failed", "QAOA failed on every instance")),
         )
 
         benchmark.run()
 
         assert all(run.status == JobStatus.FAILED for (run,) in benchmark.get_algorithm("qaoa").results.values())
         assert counted_missing["feasibility_ratio_all_failed"] == {("qaoa", ""): len(INSTANCE_SIZES)}
-        assert _figure(benchmark, "feasibility_ratio_all_failed").is_file()
+        assert _figure_path(benchmark, "feasibility_ratio_all_failed").is_file()
 
     @pytest.mark.parametrize(
         ("policy", "filename"),
@@ -235,14 +244,14 @@ class TestFailedRunsCountAsMissing:
             "feasibility_fill",
             FeasibilityRatioPlot(
                 missing=Missing(policy=policy),
-                figure=Figure(filename=filename, title=f"Missing: policy={policy!r}"),
+                figure=_saved_figure(filename, f"Missing: policy={policy!r}"),
             ),
         )
 
         benchmark.run()
 
         assert counted_missing[filename] == {("qaoa", ""): 6}
-        assert _figure(benchmark, filename).is_file()
+        assert _figure_path(benchmark, filename).is_file()
 
     def test_the_raise_policy_refuses_the_figure(self, plot_root: Path) -> None:
         """Under "raise" six failed runs are an error, not a figure."""
@@ -250,6 +259,6 @@ class TestFailedRunsCountAsMissing:
         benchmark = _onboarding_benchmark("onboarding_raise")
         benchmark.run()
 
-        plot = FeasibilityRatioPlot(missing=Missing(policy="raise"))
+        plot = FeasibilityRatioPlot(missing=Missing(policy="raise"), figure=_saved_figure("feasibility_ratio_raise"))
         with pytest.raises(PlotMissingValuesError, match="6 of 20"):
             plot.run(BenchmarkResultContainer.from_benchmark(benchmark), save_dir=benchmark.data_dir_plots)
