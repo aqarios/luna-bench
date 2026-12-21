@@ -1,7 +1,7 @@
 """A solve that fails has to show up in a plot as a missing value, not vanish from it (#131).
 
-The scenario is the onboarding benchmark: QAOA on ten instances, six of which need more
-qubits than the simulator has. Before the fix the six failed runs produced no metric
+The scenario: QAOA on ten instances, six of which need more qubits than the simulator
+has. Before the fix the six failed runs produced no metric
 result, so the QAOA bar was drawn from the four successful runs alone and read 100%
 without any mark. Now every failed run is a missing value, and the plot's ``Missing``
 policy decides what becomes of it.
@@ -11,7 +11,7 @@ figures on disk, so the result can be looked at and not only asserted on::
 
     benchmark_data/test_plots/failed_runs_count_as_missing/benchmarks/<benchmark>/plots/
 
-e.g. ``.../onboarding_mark/plots/feasibility_ratio_mark.png``.
+e.g. ``.../qaoa_mark/plots/feasibility_ratio_mark.png``.
 """
 
 from __future__ import annotations
@@ -43,7 +43,7 @@ if TYPE_CHECKING:
 #: Where the figures of these tests are written, so they can be opened after a run.
 PLOT_ROOT = Path(__file__).resolve().parents[2] / "benchmark_data" / "test_plots" / "failed_runs_count_as_missing"
 
-#: The instances of the onboarding benchmark: 4, 6, ..., 22 binary variables.
+#: The instances of the benchmark: 4, 6, ..., 22 binary variables.
 INSTANCE_SIZES = list(range(4, 24, 2))
 
 #: What the simulator handles - the instances above it are the six QAOA fails on.
@@ -143,8 +143,8 @@ def counted_missing(monkeypatch: pytest.MonkeyPatch) -> dict[str, dict[tuple[str
     return counted
 
 
-def _onboarding_benchmark(name: str, *, qaoa_qubits: int = SIMULATOR_QUBITS) -> Benchmark:
-    """Return the onboarding benchmark: ten instances, QAOA on a simulator, an exact solver."""
+def _qaoa_benchmark(name: str, *, qaoa_qubits: int = SIMULATOR_QUBITS) -> Benchmark:
+    """Return a benchmark of ten instances, QAOA on a simulator, and an exact solver."""
     modelset = ModelSet.create(f"{name}_modelset")
     for size in INSTANCE_SIZES:
         modelset.add(_instance(size))
@@ -177,7 +177,7 @@ class TestFailedRunsCountAsMissing:
     ) -> None:
         """The default policy ("mark"): the QAOA bar is struck through and says six are missing."""
         _ = plot_root
-        benchmark = _onboarding_benchmark("onboarding_mark")
+        benchmark = _qaoa_benchmark("qaoa_mark")
         benchmark.add_plot(
             "feasibility_mark",
             FeasibilityRatioPlot(figure=_saved_figure("feasibility_ratio_mark", "Missing: mark (default)")),
@@ -214,7 +214,7 @@ class TestFailedRunsCountAsMissing:
     ) -> None:
         """A simulator too small for every instance: QAOA used to drop out of the figure entirely."""
         _ = plot_root
-        benchmark = _onboarding_benchmark("onboarding_all_failed", qaoa_qubits=2)
+        benchmark = _qaoa_benchmark("qaoa_all_failed", qaoa_qubits=2)
         benchmark.add_plot(
             "feasibility_all_failed",
             FeasibilityRatioPlot(figure=_saved_figure("feasibility_ratio_all_failed", "QAOA failed on every instance")),
@@ -227,19 +227,20 @@ class TestFailedRunsCountAsMissing:
         assert _figure_path(benchmark, "feasibility_ratio_all_failed").is_file()
 
     @pytest.mark.parametrize(
-        ("policy", "filename"),
-        [("max", "feasibility_ratio_fill_max"), (0.0, "feasibility_ratio_fill_zero")],
+        ("policy", "name"),
+        [("max", "fill_max"), (0.0, "fill_zero")],
     )
     def test_a_fill_policy_draws_the_failed_runs(
         self,
         plot_root: Path,
         counted_missing: dict[str, dict[tuple[str, str], int]],
         policy: Literal["max"] | float,
-        filename: str,
+        name: str,
     ) -> None:
         """A fill draws the six failed runs at a value - and still marks them, as a fill always is."""
         _ = plot_root
-        benchmark = _onboarding_benchmark(f"onboarding_{filename}")
+        filename = f"feasibility_ratio_{name}"
+        benchmark = _qaoa_benchmark(f"qaoa_{name}")
         benchmark.add_plot(
             "feasibility_fill",
             FeasibilityRatioPlot(
@@ -256,7 +257,7 @@ class TestFailedRunsCountAsMissing:
     def test_the_raise_policy_refuses_the_figure(self, plot_root: Path) -> None:
         """Under "raise" six failed runs are an error, not a figure."""
         _ = plot_root
-        benchmark = _onboarding_benchmark("onboarding_raise")
+        benchmark = _qaoa_benchmark("qaoa_raise")
         benchmark.run()
 
         plot = FeasibilityRatioPlot(missing=Missing(policy="raise"), figure=_saved_figure("feasibility_ratio_raise"))
