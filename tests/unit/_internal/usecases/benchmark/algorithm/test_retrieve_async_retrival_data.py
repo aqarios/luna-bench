@@ -1,4 +1,4 @@
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, call
 
 import pytest
 from returns.maybe import Maybe, Nothing, Some
@@ -126,6 +126,55 @@ class TestRetrieveAsyncRetrivalData:
                     assert a.results["default_model"][0].solution is None
                     assert a.results["default_model"][0].retrival_data is None
                     assert a.results["default_model"][0].status is JobStatus.RUNNING
+
+    @pytest.mark.parametrize("ready", [True, False])
+    def test_no_wait_checks_each_result_once(
+        self,
+        setup_benchmark: SetupBenchmark,
+        mapper: MapperContainer,
+        monkeypatch: pytest.MonkeyPatch,
+        *,
+        ready: bool,
+    ) -> None:
+        """With ``wait=False`` every missing result is looked up once: no requeue and no sleep.
+
+        This is the mode used before the consumer has started. A result that is not in the
+        store yet cannot arrive, so waiting for it would never end.
+        """
+        benchmark = TestRetrieveAsyncRetrivalData._configure_benchmark(
+            setup_benchmark=setup_benchmark,
+            mapper=mapper,
+        )
+        async_results = [
+            r
+            for a in benchmark.algorithms
+            if isinstance(a.algorithm, BaseAlgorithmAsync)
+            for runs in a.results.values()
+            for r in runs
+        ]
+        assert async_results, "The fixture needs at least one async result"
+
+        data = ArbitraryDataDomain()
+        mock_bg_retrieval = MagicMock(spec=BackgroundRetrieveAlgorithmAsyncUc)
+        mock_bg_retrieval.return_value = Some(Success(data)) if ready else Nothing
+        mock_sleep = MagicMock()
+        monkeypatch.setattr(
+            "luna_bench._internal.usecases.benchmark.algorithm.algorithm_retrieve_async_retrival_data.sleep",
+            mock_sleep,
+        )
+
+        uc = AlgorithmRetrieveAsyncRetrivalDataUcImpl(
+            background_retrieve_async=mock_bg_retrieval,
+            transaction=setup_benchmark.transaction,
+        )
+        yielded = [y.unwrap() for y in uc(benchmark=benchmark, wait=False)]
+
+        assert [r for _, r in yielded] == (async_results if ready else [])
+        assert mock_bg_retrieval.call_args_list == [call(res.task_id) for res in async_results]
+        mock_sleep.assert_not_called()
+        for res in async_results:
+            assert res.status is JobStatus.RUNNING
+            assert res.retrival_data == (data if ready else None)
 
     def test_failure_to_store_is_yielded(self, setup_benchmark: SetupBenchmark, mapper: MapperContainer) -> None:
         benchmark = self._configure_benchmark(setup_benchmark=setup_benchmark, mapper=mapper)

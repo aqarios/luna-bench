@@ -37,6 +37,8 @@ if TYPE_CHECKING:
     from luna_bench._internal.usecases.benchmark.protocols import (
         AlgorithmAddUc,
         AlgorithmRemoveUc,
+        AlgorithmRetrieveAsyncRetrivalDataUc,
+        AlgorithmRetrieveAsyncSolutionsUc,
         AlgorithmRunUc,
         BenchmarkCreateUc,
         BenchmarkExportUc,
@@ -1335,17 +1337,37 @@ class Benchmark(BenchmarkEntity):
                     self.add_feature(f.registered_id, f())
                     required_features.add(f.registered_id)
 
+    @inject
+    def _resume_async(
+        self,
+        retrieve_data: AlgorithmRetrieveAsyncRetrivalDataUc = Provide[
+            UsecaseContainer.benchmark_algorithm_retrieve_async_retrieval_data_uc
+        ],
+        retrieve_solutions: AlgorithmRetrieveAsyncSolutionsUc = Provide[
+            UsecaseContainer.benchmark_algorithm_retrieve_async_solution_data_uc
+        ],
+    ) -> None:
+        """Recover saved jobs and any submissions already returned by Huey before resetting.
+
+        Results that cannot be recovered stay RUNNING and are cleared by the following reset.
+        """
+        # The consumer has not started yet. Waiting here could block forever.
+        retrieved = retrieve_data(self, wait=False)
+        solutions = retrieve_solutions(self, retrieved=retrieved)
+        if not is_successful(solutions):
+            raise RuntimeError(solutions.failure())
+
     def run(self, *, retry_uncompleted: bool = False) -> None:
         """Execute the benchmark.
 
         Parameters
         ----------
         retry_uncompleted: bool
-            If True, clear only non-DONE (uncompleted) results before running
-            so that failed or incomplete components are retried while DONE
-            results are preserved. Defaults to False.
+            If True, fetch recoverable async solutions first, then retry remaining
+            unfinished results. Completed results are preserved. Defaults to False.
         """
         if retry_uncompleted:
+            self._resume_async()
             self.reset(mode="Unfinished")
 
         setup_uc = self.__data_dir_setup_uc()
