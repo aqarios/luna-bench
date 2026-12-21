@@ -42,5 +42,5 @@ class DataDirSetupUcImpl(DataDirSetupUc):
         # Need to overwrite it here, otherwise the database paths will not be updated
         config.LB_DATA_DIR = str(root)
 
-        self._logger.info("Data dir root: %s → benchmarks/%s", root, benchmark.name)
+        self._logger.info("Benchmark data directory: %s", dir_data)
         return Success(None)
