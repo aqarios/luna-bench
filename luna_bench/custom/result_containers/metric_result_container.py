@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, cast
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from luna_bench.custom.base_results.metric_result import MetricResult
 from luna_bench.custom.types import MetricClass, MetricComputed, MetricName
@@ -20,6 +20,11 @@ class MetricResultContainer(BaseModel):
     Holds the metrics computed on a single run: an algorithm added with ``repetitions``
     has one container per repetition for the same (model, algorithm) pair, told apart by
     :attr:`repetition`.
+
+    A run that has no value for a metric - its algorithm failed or has not finished,
+    or the metric raised on it - lists that metric under :attr:`missing` instead of
+    under :attr:`data`, so a plot can count it as a missing value rather than never
+    learning the run existed.
     """
 
     model_config = ConfigDict(arbitrary_types_allowed=True)
@@ -28,6 +33,9 @@ class MetricResultContainer(BaseModel):
 
     #: The run of the algorithm these metrics were computed on, counted from 0.
     repetition: int = 0
+
+    #: The metrics this run should have a value for but has not, by class, then name.
+    missing: Mapping[MetricClass, tuple[MetricName, ...]] = Field(default_factory=dict)
 
     def __contains__(self, metric_cls: object) -> bool:
         """Return whether this container holds any result of *metric_cls*.

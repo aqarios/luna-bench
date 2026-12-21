@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from typing import TYPE_CHECKING, Any
 
 from luna_bench.custom import plot
@@ -107,12 +108,16 @@ class FeasibleSampleRatioPlot(MetricBarPlot):
         benchmark_results : BenchmarkResultContainer
             Aggregated benchmark data.
 
+        A run without a value - its algorithm failed or has not finished, or the metric
+        failed on it - is a row with ``NaN`` counts, which :meth:`transform_rows` keeps
+        out of the sums and hands on as a missing value.
+
         Returns
         -------
         list[dict[str, Any]]
             Rows to be pooled into one bar per algorithm by :meth:`transform_rows`.
         """
-        return [
+        measured = [
             {
                 "algorithm": algorithm_name,
                 "model": model_name,
@@ -121,6 +126,16 @@ class FeasibleSampleRatioPlot(MetricBarPlot):
             }
             for model_name, algorithm_name, metric_result in benchmark_results.get_all_metrics_of_type(FeasibleSamples)
         ]
+        missing = [
+            {
+                "algorithm": algorithm_name,
+                "model": model_name,
+                "num_feasible_samples": math.nan,
+                "num_samples": math.nan,
+            }
+            for model_name, algorithm_name in benchmark_results.get_missing_metrics_of_type(FeasibleSamples)
+        ]
+        return measured + missing
 
     def transform_rows(self, rows: list[dict[str, Any]], x: str | None, group: str | None) -> list[dict[str, Any]]:
         """Pool the per-model counts into one ratio per bar.
@@ -161,17 +176,24 @@ class FeasibleSampleRatioPlot(MetricBarPlot):
         Returns
         -------
         list[dict[str, Any]]
-            One row per bar, in the order the bars first appear.
+            One row per bar, in the order the bars first appear, followed by one ``NaN``
+            row per run without a value - a pooled sum cannot carry a gap, so the gaps
+            are handed on separately for the ``Missing`` policy to count.
         """
         totals: dict[tuple[Any, ...], list[int]] = {}
+        missing: list[dict[str, Any]] = []
         for row in rows:
             key = tuple(row.get(column) for column in columns)
+            if math.isnan(row["num_samples"]):
+                missing.append(dict(zip(columns, key, strict=True)) | {"feasible_sample_ratio": math.nan})
+                continue
             sums = totals.setdefault(key, [0, 0])
             sums[0] += row["num_feasible_samples"]
             sums[1] += row["num_samples"]
 
-        return [
+        pooled = [
             dict(zip(columns, key, strict=True))
             | {"feasible_sample_ratio": scale * num_feasible / num_samples if num_samples else 0.0}
             for key, (num_feasible, num_samples) in totals.items()
         ]
+        return pooled + missing

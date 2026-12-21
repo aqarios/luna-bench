@@ -10,10 +10,12 @@ from luna_bench._internal.usecases.benchmark.plot.plot_run import PlotsRunUcImpl
 from luna_bench.custom.result_containers.feature_result_container import FeatureResultContainer
 from luna_bench.custom.result_containers.metric_result_container import MetricResultContainer
 from luna_bench.entities import PlotEntity
+from luna_bench.entities.enums import JobStatus
 from luna_bench.errors.run_errors.run_feature_missing_error import RunFeatureMissingError
 from luna_bench.errors.run_errors.run_metric_missing_error import RunMetricMissingError
 from luna_bench.errors.run_errors.run_plot_missing_error import RunPlotMissingError
 from luna_bench.features import VarNumberFeature
+from tests.unit.fixtures.mock_components import MockMetric
 
 
 class TestPlotsRunUcImpl:
@@ -285,3 +287,29 @@ class TestPlotsRunUcImpl:
             self.use_case._run_plot(plot_entity, benchmark)
 
         assert mock_builder.return_value.results.call_args_list[-1].args == ("model1", [VarNumberFeature])
+
+    def test_run_plot_says_why_values_are_missing(self) -> None:
+        """The figure shows how many values are missing, the log says why (#131)."""
+        plot_entity = self.create_mock_plot(required_metrics=["metric1"])
+        qaoa = MagicMock()
+        qaoa.name = "qaoa"
+        qaoa.run.side_effect = lambda _model, repetition: SimpleNamespace(
+            status=JobStatus.DONE if repetition == 0 else JobStatus.FAILED
+        )
+        benchmark = self.create_mock_benchmark(plots=[plot_entity], algorithms=[qaoa])
+
+        runs = [
+            MetricResultContainer(data={}, repetition=0),
+            MetricResultContainer(data={}, repetition=1, missing={MockMetric: ("m",)}),
+            MetricResultContainer(data={}, repetition=2, missing={MockMetric: ("m",)}),
+        ]
+
+        with (
+            patch("luna_bench._internal.usecases.benchmark.plot.plot_run.MetricResultBuilder") as mock_builder,
+            patch.object(self.use_case._logger, "warning") as mock_warning,
+        ):
+            mock_builder.return_value.results.return_value = Success(runs)
+            self.use_case._run_plot(plot_entity, benchmark)
+
+        (message,) = [str(call.args[0]) for call in mock_warning.call_args_list]
+        assert "'qaoa' has no value on 2 of 3 runs (algorithm failed: 2)" in message

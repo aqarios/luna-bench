@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import math
 from abc import ABC
 from typing import TYPE_CHECKING, Any, ClassVar
 
@@ -150,12 +151,16 @@ class ParameterSweepPlot(SeabornPlot, ABC):
         benchmark_results : BenchmarkResultContainer
             Aggregated benchmark data.
 
+        A run without a value - its algorithm failed or has not finished, or the metric
+        failed on it - is a row with ``NaN``, which the :attr:`missing` policy counts.
+
         Returns
         -------
         list[dict[str, Any]]
-            Rows carrying the metric value, the model, and the algorithm.
+            Rows carrying the metric value (``NaN`` where the run has none), the model,
+            and the algorithm.
         """
-        return [
+        measured = [
             {
                 self.y.column: self.value(metric_result),
                 "model": model_name,
@@ -163,6 +168,11 @@ class ParameterSweepPlot(SeabornPlot, ABC):
             }
             for model_name, algorithm_name, metric_result in benchmark_results.get_all_metrics_of_type(self.metric_cls)
         ]
+        missing = [
+            {self.y.column: math.nan, "model": model_name, "algorithm": algorithm_name}
+            for model_name, algorithm_name in benchmark_results.get_missing_metrics_of_type(self.metric_cls)
+        ]
+        return measured + missing
 
     def run(self, benchmark_results: BenchmarkResultContainer, save_dir: str | None = None) -> None:
         """Resolve both dimensions onto the rows and draw what is left of them.

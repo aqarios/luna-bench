@@ -6,6 +6,7 @@ colour-coded by algorithm.
 
 from __future__ import annotations
 
+import math
 from typing import TYPE_CHECKING
 
 from luna_bench.custom import plot
@@ -61,6 +62,18 @@ class RuntimeVsVarNumberPlot(ScatterPlot):
                 "runtime_seconds": metric_result.runtime_seconds,
             }
             for model_name, algorithm_name, metric_result in benchmark_results.get_all_metrics_of_type(Runtime)
+        ]
+
+        # A run without a value - failed, unfinished, or the metric failed on it - is a
+        # NaN point, so the legend counts it rather than the cloud quietly thinning out.
+        rows += [
+            {
+                "algorithm": algorithm_name,
+                "model": model_name,
+                "var_number": benchmark_results.features[model_name].first(VarNumberFeature).var_number,
+                "runtime_seconds": math.nan,
+            }
+            for model_name, algorithm_name in benchmark_results.get_missing_metrics_of_type(Runtime)
         ]
 
         self.create(
