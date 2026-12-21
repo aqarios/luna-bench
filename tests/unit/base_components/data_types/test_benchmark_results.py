@@ -88,11 +88,45 @@ class TestFromBenchmark:
         assert [c.repetition for c in container.algorithms["model_1"]["algo_1"]] == [0, 1, 2]
         assert len(list(container.get_all_algorithms())) == 3
 
-    def test_metric_without_result_is_skipped(self) -> None:
+    def test_metric_without_result_is_listed_as_missing(self) -> None:
+        """A metric that failed on a run leaves the run without a value, which a plot has to count (#131)."""
         metric = make_metric_entity("accuracy", ("algo_1", "model_1", {}), status=JobStatus.FAILED, error="boom")
         container = BenchmarkResultContainer.from_benchmark(_make_benchmark(metrics=[metric]))
 
-        assert container.metrics == {}
+        (run,) = container.metrics["model_1"]["algo_1"]
+        assert run.data == {}
+        assert run.missing == {MockMetric: ("accuracy",)}
+        assert list(container.get_all_metrics_of_type(MockMetric)) == []
+        assert list(container.get_missing_metrics_of_type(MockMetric)) == [("model_1", "algo_1")]
+
+    def test_a_failed_algorithm_run_is_listed_as_missing(self) -> None:
+        """The run that failed has no metric result at all - it is found through the algorithm (#131)."""
+        algo = AlgorithmEntity(
+            name="qaoa",
+            algorithm=MockAlgorithm(),
+            repetitions=2,
+            results={
+                "model_1": [
+                    AlgorithmResultEntity(
+                        metadata=None,
+                        status=status,
+                        error=None,
+                        solution=None,
+                        task_id=None,
+                        retrival_data=None,
+                        model_id=1,
+                        repetition=repetition,
+                    )
+                    for repetition, status in enumerate([JobStatus.DONE, JobStatus.FAILED])
+                ]
+            },
+        )
+        metric = make_metric_entity("accuracy", ("qaoa", "model_1", {"score": 0.9}))  # repetition 0 only
+
+        container = BenchmarkResultContainer.from_benchmark(_make_benchmark(metrics=[metric], algorithms=[algo]))
+
+        assert [r.model_dump() for _, _, r in container.get_all_metrics_of_type(MockMetric)] == [{"score": 0.9}]
+        assert list(container.get_missing_metrics_of_type(MockMetric)) == [("model_1", "qaoa")]
 
     def test_algorithms_include_failed_runs(self) -> None:
         algo = AlgorithmEntity(

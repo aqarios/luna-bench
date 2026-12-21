@@ -296,6 +296,22 @@ class TestFeasibleSampleRatioPlot:
         ]
         assert mock_create.call_args.kwargs["hue"] == "Use case"
 
+    def test_a_run_without_counts_stays_out_of_the_sum_and_is_handed_on_as_missing(self) -> None:
+        """A failed run cannot be pooled - it becomes a NaN row of its own (#131)."""
+        benchmark_results = MagicMock(spec=BenchmarkResultContainer)
+        benchmark_results.get_all_metrics_of_type.return_value = [
+            ("model_a", "qaoa", FeasibleSamplesResult(num_feasible_samples=5, num_samples=10)),
+        ]
+        benchmark_results.get_missing_metrics_of_type.return_value = [("model_b", "qaoa"), ("model_c", "qaoa")]
+
+        with patch.object(FeasibleSampleRatioPlot, "create") as mock_create:
+            FeasibleSampleRatioPlot().run(benchmark_results)
+
+        pooled, *missing = mock_create.call_args.kwargs["rows"]
+        assert pooled == {"algorithm": "qaoa", "feasible_sample_ratio": 50.0}
+        assert [row["algorithm"] for row in missing] == ["qaoa", "qaoa"]
+        assert all(math.isnan(row["feasible_sample_ratio"]) for row in missing)
+
 
 class TestFeasibleSolutionFoundPlot:
     """Test the feasibility indicator derived from the feasibility ratio."""

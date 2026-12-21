@@ -203,3 +203,4 @@ cython_debug/
 
 # GitHub Wiki (separate git repo)
 .wiki/
+benchmark_data

@@ -1,5 +1,6 @@
 """Tests for the declarative MetricBarPlot base."""
 
+import math
 from typing import Any, ClassVar
 from unittest.mock import MagicMock, patch
 
@@ -52,6 +53,18 @@ class TestMetricBarPlot:
             {"algorithm": "algo_1", "model": "model_a", "runtime_seconds": 1.5},
             {"algorithm": "algo_1", "model": "model_b", "runtime_seconds": 2.5},
         ]
+
+    def test_a_run_without_a_value_is_a_nan_row(self) -> None:
+        """A failed run is handed on as NaN, so the Missing policy counts it (#131)."""
+        benchmark_results = _benchmark_results(("model_a", "qaoa", RuntimeResult(runtime_seconds=1.5)))
+        benchmark_results.get_missing_metrics_of_type.return_value = [("model_b", "qaoa")]
+
+        rows = DeclaredMetricBarPlot().rows(benchmark_results)
+
+        benchmark_results.get_missing_metrics_of_type.assert_called_once_with(Runtime)
+        assert rows[0] == {"algorithm": "qaoa", "model": "model_a", "runtime_seconds": 1.5}
+        assert rows[1]["model"] == "model_b"
+        assert math.isnan(rows[1]["runtime_seconds"])
 
     def test_run_draws_the_rows(self) -> None:
         """Test run hands its rows to draw, which applies the declared configuration."""

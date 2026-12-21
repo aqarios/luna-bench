@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 from typing import TYPE_CHECKING
 
 from luna_bench.custom import plot
@@ -59,6 +60,18 @@ class ApproximationRatioVsVarNumberPlot(ScatterPlot):
                 ApproximationRatio
             )
         ]
+        # A run without a value - failed, unfinished, or the metric failed on it - is a
+        # NaN point, so the legend counts it rather than the cloud quietly thinning out.
+        rows += [
+            {
+                "algorithm": algorithm_name,
+                "model": model_name,
+                "x": benchmark_results.features[model_name].first(VarNumberFeature).var_number,
+                "y": math.nan,
+            }
+            for model_name, algorithm_name in benchmark_results.get_missing_metrics_of_type(ApproximationRatio)
+        ]
+
         self.create(
             save_dir=save_dir,
             rows=rows,

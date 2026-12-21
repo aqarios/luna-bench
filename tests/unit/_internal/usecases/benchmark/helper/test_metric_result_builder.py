@@ -8,9 +8,9 @@ from returns.pipeline import is_successful
 from luna_bench._internal.usecases.benchmark.helper.metric_result_builder import MetricResultBuilder
 from luna_bench.custom import BaseMetric
 from luna_bench.custom.base_results.metric_result import MetricResult
-from luna_bench.entities import BenchmarkEntity, MetricEntity
+from luna_bench.entities import AlgorithmEntity, AlgorithmResultEntity, BenchmarkEntity, JobStatus, MetricEntity
 from luna_bench.errors.run_errors.run_metric_missing_error import RunMetricMissingError
-from tests.unit.fixtures.mock_components import MockMetric
+from tests.unit.fixtures.mock_components import MockAlgorithm, MockMetric
 from tests.unit.fixtures.mock_entities import make_metric_entity
 
 
@@ -116,9 +116,11 @@ class TestMetricResultBuilder:
         expected = num_models * num_algos if (num_metrics > 0 and num_models > 0 and num_algos > 0) else 0
         assert len(builder._lookup_map) == expected
         for inner in builder._lookup_map.values():
-            # One repetition, holding the (result, config, name) triple.
+            # One repetition, holding every metric of the class by name - all of them,
+            # not just the last one, which is what a run is checked against.
             assert len(inner) == 1
-            assert len(inner[0]) == 3
+            assert len(inner[0]) == num_metrics
+            assert all(len(computed) == 2 for computed in inner[0].values())
 
     def test_one_container_per_repetition(self) -> None:
         """An algorithm run more than once is looked up as one container per run."""
@@ -174,3 +176,100 @@ class TestMetricResultBuilder:
         result = builder.results(query_model, query_algo, [MockMetric])
 
         assert is_successful(result) == should_succeed
+
+
+def _algorithm(name: str, statuses: dict[str, list[JobStatus]]) -> AlgorithmEntity:
+    """Create an algorithm whose runs on every model ended with the given statuses, one per repetition."""
+    return AlgorithmEntity(
+        name=name,
+        algorithm=MockAlgorithm(),
+        repetitions=max(len(s) for s in statuses.values()),
+        results={
+            model_name: [
+                AlgorithmResultEntity(
+                    metadata=None,
+                    status=status,
+                    error="too many qubits" if status == JobStatus.FAILED else None,
+                    solution=None,
+                    task_id=None,
+                    retrival_data=None,
+                    model_id=0,
+                    repetition=repetition,
+                )
+                for repetition, status in enumerate(model_statuses)
+            ]
+            for model_name, model_statuses in statuses.items()
+        },
+    )
+
+
+def _builder(metrics: list[MetricEntity], algorithms: list[AlgorithmEntity]) -> MetricResultBuilder:
+    return MetricResultBuilder(
+        BenchmarkEntity(name="test_bench", modelset=None, features=[], algorithms=algorithms, metrics=metrics, plots=[])
+    )
+
+
+class TestMissingRuns:
+    """A run without a metric value gets a container that lists the value as missing (#131)."""
+
+    def test_a_failed_run_is_listed_as_missing(self) -> None:
+        """Run 0 has its value, run 1 failed - both are handed on, run 1 as missing."""
+        qaoa = _algorithm("qaoa", {"model_1": [JobStatus.DONE, JobStatus.FAILED]})
+        metric = make_metric_entity("metric_a", ("qaoa", "model_1", {"value": 1}))  # only repetition 0
+
+        done, failed = _builder([metric], [qaoa]).results("model_1", "qaoa", [MockMetric]).unwrap()
+
+        assert done.repetition == 0
+        assert done.get(MockMetric, "metric_a").model_dump() == {"value": 1}
+        assert done.missing == {}
+        assert failed.repetition == 1
+        assert failed.data == {}
+        assert failed.missing == {MockMetric: ("metric_a",)}
+
+    def test_an_algorithm_that_failed_on_every_run_is_not_left_out(self) -> None:
+        """Before #131 this was a Failure, and the plot left the algorithm out entirely."""
+        qaoa = _algorithm("qaoa", {"model_1": [JobStatus.FAILED, JobStatus.FAILED]})
+        metric = make_metric_entity("metric_a")  # configured, but no results at all
+
+        result = _builder([metric], [qaoa]).results("model_1", "qaoa", [MockMetric])
+
+        assert is_successful(result)
+        assert [c.missing for c in result.unwrap()] == [{MockMetric: ("metric_a",)}] * 2
+
+    def test_an_unfinished_run_is_listed_as_missing(self) -> None:
+        """A run still queued has no value either - the figure must not look complete."""
+        qaoa = _algorithm("qaoa", {"model_1": [JobStatus.RUNNING]})
+
+        (container,) = (
+            _builder([make_metric_entity("metric_a")], [qaoa]).results("model_1", "qaoa", [MockMetric]).unwrap()
+        )
+
+        assert container.missing == {MockMetric: ("metric_a",)}
+
+    def test_a_metric_that_failed_on_a_finished_run_is_listed_as_missing(self) -> None:
+        exact = _algorithm("exact", {"model_1": [JobStatus.DONE]})
+        metric = make_metric_entity("metric_a", ("exact", "model_1", {}), status=JobStatus.FAILED, error="boom")
+
+        (container,) = _builder([metric], [exact]).results("model_1", "exact", [MockMetric]).unwrap()
+
+        assert container.data == {}
+        assert container.missing == {MockMetric: ("metric_a",)}
+
+    def test_every_configured_name_of_a_class_is_checked(self) -> None:
+        """One class added twice: a run lacking only the second value lists only that one."""
+        exact = _algorithm("exact", {"model_1": [JobStatus.DONE]})
+        first = make_metric_entity("metric_a", ("exact", "model_1", {"value": 1}))
+        second = make_metric_entity("metric_b")
+
+        (container,) = _builder([first, second], [exact]).results("model_1", "exact", [MockMetric]).unwrap()
+
+        assert set(container.get_all(MockMetric)) == {"metric_a"}
+        assert container.missing == {MockMetric: ("metric_b",)}
+
+    def test_an_algorithm_that_never_ran_on_the_model_is_still_a_failure(self) -> None:
+        """No run means nothing could be missing - that stays an error for the caller."""
+        qaoa = _algorithm("qaoa", {"model_1": [JobStatus.DONE]})
+
+        result = _builder([make_metric_entity("metric_a")], [qaoa]).results("model_2", "qaoa", [MockMetric])
+
+        assert isinstance(result.failure(), RunMetricMissingError)

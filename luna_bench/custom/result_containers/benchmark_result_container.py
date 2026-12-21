@@ -1,10 +1,11 @@
 from __future__ import annotations
 
 from collections.abc import Generator
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 from pydantic import BaseModel, Field
 
+from luna_bench._internal.usecases.benchmark.helper.metric_result_builder import MetricResultBuilder
 from luna_bench.custom.base_results.metric_result import MetricResult
 from luna_bench.custom.result_containers.algorithm_result_container import AlgorithmResultContainer
 from luna_bench.custom.result_containers.feature_result_container import FeatureResultContainer
@@ -16,8 +17,6 @@ if TYPE_CHECKING:
         FeatureClass,
         FeatureComputed,
         FeatureName,
-        MetricComputed,
-        MetricName,
     )
     from luna_bench.entities import BenchmarkEntity
 
@@ -37,9 +36,13 @@ class BenchmarkResultContainer(BaseModel):
 
         Unlike the per-plot builders (``FeatureResultBuilder``/``MetricResultBuilder``),
         which validate a list of *required* component classes, this collects
-        everything that is available: all successful feature and metric results,
-        and all algorithm run results (including failed runs, whose solution is
-        ``None``).
+        everything that is available: all successful feature results, the metric
+        results of every configured metric, and all algorithm run results (including
+        failed runs, whose solution is ``None``).
+
+        Every run gets a metric container, also one whose algorithm failed: the metrics
+        it has no value for are listed under ``missing``, so a plot drawn from this - a
+        summary page - counts them like one drawn by the plot runner.
 
         Parameters
         ----------
@@ -60,36 +63,40 @@ class BenchmarkResultContainer(BaseModel):
                         f.feature,
                     )
 
-        # Keyed by repetition while collecting, because the metrics of one run are spread
-        # over the benchmark's metric entities and only complete once all of them are seen.
-        metrics: dict[
-            ModelName, dict[AlgorithmName, dict[int, dict[MetricClass, dict[MetricName, MetricComputed]]]]
-        ] = {}
-        for m in benchmark.metrics:
-            for model_name, algo_results in m.results.items():
-                for algorithm_name, per_repetition in algo_results.items():
-                    for metric_result_entity in per_repetition:
-                        if metric_result_entity.result is not None:
-                            metrics.setdefault(model_name, {}).setdefault(algorithm_name, {}).setdefault(
-                                metric_result_entity.repetition, {}
-                            ).setdefault(type(m.metric), {})[m.name] = (metric_result_entity.result, m.metric)
-
         return cls(
             features={
                 model_name: FeatureResultContainer.model_construct(data=data) for model_name, data in features.items()
             },
-            metrics={
-                model_name: {
-                    algorithm_name: [
-                        MetricResultContainer.model_construct(data=data, repetition=repetition)
-                        for repetition, data in sorted(per_repetition.items())
-                    ]
-                    for algorithm_name, per_repetition in algo_data.items()
-                }
-                for model_name, algo_data in metrics.items()
-            },
+            metrics=cls._metric_results(benchmark),
             algorithms=cls.algorithm_results(benchmark),
         )
+
+    @staticmethod
+    def _metric_results(
+        benchmark: BenchmarkEntity,
+    ) -> dict[ModelName, dict[AlgorithmName, list[MetricResultContainer]]]:
+        """Return the results of every configured metric, one container per run.
+
+        Parameters
+        ----------
+        benchmark : BenchmarkEntity
+            The benchmark containing metrics, algorithms, and their results.
+
+        Returns
+        -------
+        dict[ModelName, dict[AlgorithmName, list[MetricResultContainer]]]
+            Metric results per model and algorithm, ordered by repetition.
+        """
+        builder = MetricResultBuilder(benchmark)
+        if not builder.metric_classes:
+            return {}
+
+        metrics: dict[ModelName, dict[AlgorithmName, list[MetricResultContainer]]] = {}
+        for model_name, algorithm_name in builder.runs():
+            # Every configured class is asked for, so this cannot fail on a run that exists.
+            containers = builder.results(model_name, algorithm_name, builder.metric_classes).unwrap()
+            metrics.setdefault(model_name, {})[algorithm_name] = containers
+        return metrics
 
     @staticmethod
     def algorithm_results(
@@ -162,6 +169,32 @@ class BenchmarkResultContainer(BaseModel):
             for algorithm_name, per_repetition in metrics.items():
                 for metric_results in per_repetition:
                     yield model_name, algorithm_name, metric_results
+
+    def get_missing_metrics_of_type[TMetricResult: MetricResult](
+        self, metric_cls: MetricClass[TMetricResult]
+    ) -> Generator[tuple[ModelName, AlgorithmName]]:
+        """Yield one entry per value of a metric class that a run should have but has not.
+
+        The counterpart of :meth:`get_all_metrics_of_type`, which yields only the values
+        that exist. A run whose algorithm failed or has not finished, or on which the
+        metric raised, is yielded here - once per configured metric of that class - so a
+        plot can add it as a missing value (``NaN``) and let its ``Missing`` policy say
+        what becomes of it.
+
+        Parameters
+        ----------
+        metric_cls : MetricClass
+            The metric class to look for missing values of.
+
+        Yields
+        ------
+        tuple[ModelName, AlgorithmName]
+            The model and algorithm of the run that lacks the value.
+        """
+        for model_name, algorithm_name, metric_results in self.get_all_metrics():
+            # The cast only widens the generic class to the key type of the mapping.
+            for _metric_name in metric_results.missing.get(cast("MetricClass", metric_cls), ()):
+                yield model_name, algorithm_name
 
     def get_all_metrics_of_type[TMetricResult: MetricResult](
         self, metric_cls: MetricClass[TMetricResult]

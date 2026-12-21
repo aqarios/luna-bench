@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from abc import ABC
 from typing import TYPE_CHECKING, Any
 
@@ -74,7 +75,11 @@ class MetricBarPlot(BarPlot, ABC):
         return self.y.of(metric_result)
 
     def rows(self, benchmark_results: BenchmarkResultContainer) -> list[dict[str, Any]]:
-        """Return one row per model and algorithm.
+        """Return one row per run of every model and algorithm.
+
+        A run without a value - its algorithm failed or has not finished, or the metric
+        failed on it - is a row with ``NaN``, so the :attr:`missing` policy counts it
+        instead of the bar quietly averaging over fewer runs than there were.
 
         Parameters
         ----------
@@ -85,12 +90,18 @@ class MetricBarPlot(BarPlot, ABC):
         -------
         list[dict[str, Any]]
             Rows carrying the algorithm, the model, and the plotted value under
-            :attr:`y`.
+            :attr:`y` - ``NaN`` where the run has none.
         """
-        return [
-            {"algorithm": algorithm_name, "model": model_name, self.y.column: self.value(metric_result)}
+        column = self.y.column
+        measured = [
+            {"algorithm": algorithm_name, "model": model_name, column: self.value(metric_result)}
             for model_name, algorithm_name, metric_result in benchmark_results.get_all_metrics_of_type(self.metric_cls)
         ]
+        missing = [
+            {"algorithm": algorithm_name, "model": model_name, column: math.nan}
+            for model_name, algorithm_name in benchmark_results.get_missing_metrics_of_type(self.metric_cls)
+        ]
+        return measured + missing
 
     def run(self, benchmark_results: BenchmarkResultContainer, save_dir: str | None = None) -> None:
         """Generate plot output from benchmark results.

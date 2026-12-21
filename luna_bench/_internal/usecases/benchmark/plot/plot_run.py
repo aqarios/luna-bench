@@ -1,3 +1,4 @@
+from collections import Counter
 from typing import TYPE_CHECKING
 
 from returns.pipeline import is_successful
@@ -9,6 +10,7 @@ from luna_bench.custom.result_containers.benchmark_result_container import Bench
 from luna_bench.custom.result_containers.feature_result_container import FeatureResultContainer
 from luna_bench.entities import PlotEntity
 from luna_bench.entities.benchmark_entity import BenchmarkEntity
+from luna_bench.entities.enums import JobStatus
 from luna_bench.errors.run_errors.plots_errors.plot_exectuion_error import PlotExecutionError
 from luna_bench.errors.run_errors.plots_errors.plot_run_error import PlotRunError
 from luna_bench.errors.run_errors.run_feature_missing_error import RunFeatureMissingError
@@ -107,6 +109,73 @@ class PlotsRunUcImpl(PlotsRunUc):
             FeatureResultContainer.model_construct(data={**results.unwrap().data, **organised.unwrap().data})
         )
 
+    @staticmethod
+    def _why_missing(benchmark: BenchmarkEntity, algorithm_name: str, model_name: str, repetition: int) -> str:
+        """Return why a run has no metric value, read off the status of its algorithm run.
+
+        Parameters
+        ----------
+        benchmark : BenchmarkEntity
+            The benchmark the run belongs to.
+        algorithm_name : str
+            The algorithm of the run.
+        model_name : str
+            The model of the run.
+        repetition : int
+            Which run of the algorithm on the model it is.
+
+        Returns
+        -------
+        str
+            A short reason for the log.
+        """
+        algorithm = next((a for a in benchmark.algorithms if a.name == algorithm_name), None)
+        run = algorithm.run(model_name, repetition) if algorithm is not None else None
+        if run is None:
+            return "no algorithm result"
+        if run.status == JobStatus.FAILED:
+            return "algorithm failed"
+        if run.status != JobStatus.DONE:
+            return "algorithm not finished"
+        return "metric failed"
+
+    def _warn_about_missing_values(
+        self,
+        plot_entity: PlotEntity,
+        benchmark: BenchmarkEntity,
+        metrics: "dict[ModelName, dict[AlgorithmName, list[MetricResultContainer]]]",
+    ) -> None:
+        """Log, per algorithm, how many of its runs have no value for the plot and why.
+
+        The figure shows only how many values are missing; this is where to find out why,
+        e.g. ``algorithm 'qaoa' has no value on 6 of 10 runs (algorithm failed: 6)``.
+
+        Parameters
+        ----------
+        plot_entity : PlotEntity
+            The plot about to be drawn.
+        benchmark : BenchmarkEntity
+            The benchmark the runs belong to.
+        metrics : dict[ModelName, dict[AlgorithmName, list[MetricResultContainer]]]
+            The metric results handed to the plot.
+        """
+        runs: Counter[str] = Counter()
+        reasons: dict[str, Counter[str]] = {}
+        for model_name, per_algorithm in metrics.items():
+            for algorithm_name, containers in per_algorithm.items():
+                runs[algorithm_name] += len(containers)
+                for container in containers:
+                    if container.missing:
+                        reason = self._why_missing(benchmark, algorithm_name, model_name, container.repetition)
+                        reasons.setdefault(algorithm_name, Counter())[reason] += 1
+
+        for algorithm_name, counted in reasons.items():
+            described = ", ".join(f"{reason}: {count}" for reason, count in counted.items())
+            self._logger.warning(
+                f"Plot '{plot_entity.name}': algorithm '{algorithm_name}' has no value on "
+                f"{counted.total()} of {runs[algorithm_name]} runs ({described})."
+            )
+
     def _run_plot(
         self, plot_entity: PlotEntity, benchmark: BenchmarkEntity
     ) -> Result[None, RunFeatureMissingError | RunMetricMissingError | PlotExecutionError]:
@@ -142,13 +211,18 @@ class PlotsRunUcImpl(PlotsRunUc):
                 for a in benchmark.algorithms:
                     me = metric_builder.results(m.name, a.name, plot_entity.plot.required_metrics)
                     if not is_successful(me):
+                        # Only when there is nothing that could be missing: the metric is not
+                        # configured, or the algorithm never ran on the model. A run that
+                        # failed still gets a container and is counted by the plot.
                         self._logger.warning(
-                            f"Algorithm '{a.name}' failed on model '{m.name}' "
-                            f"and will be skipped for plot '{plot_entity.name}'."
+                            f"Algorithm '{a.name}' has no runs on model '{m.name}' to plot "
+                            f"for plot '{plot_entity.name}': {me.failure()}"
                         )
                         continue
 
                     metrics[m.name][a.name] = me.unwrap()
+
+        self._warn_about_missing_values(plot_entity, benchmark, metrics)
 
         benchmark_result: BenchmarkResultContainer = BenchmarkResultContainer(
             features=features,
