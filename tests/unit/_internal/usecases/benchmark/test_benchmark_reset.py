@@ -56,7 +56,7 @@ def real_huey(bg_algorithm_runner: MagicMock, monkeypatch: pytest.MonkeyPatch) -
     huey = MemoryHuey()
     monkeypatch.setattr(HueyBackgroundTaskClient, "_huey", huey)
     monkeypatch.setattr(HueyAlgorithmRunner, "_async_task", None)
-    for method in ("run_async", "retrieve_task_result"):
+    for method in ("run_async", "retrieve_task_result", "revoke_tasks"):
         monkeypatch.setattr(getattr(bg_algorithm_runner, method), "side_effect", getattr(HueyAlgorithmRunner, method))
 
     @contextmanager

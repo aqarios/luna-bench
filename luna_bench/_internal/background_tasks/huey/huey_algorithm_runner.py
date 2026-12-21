@@ -1,3 +1,4 @@
+from collections.abc import Collection
 from typing import Any
 
 from dependency_injector.wiring import Provide, inject
@@ -164,6 +165,19 @@ class HueyAlgorithmRunner(BackgroundAlgorithmRunner):
     def retrieve_task_result(
         task_id: str,
     ) -> Any | None:  # noqa: ANN401 # We dont know here what type the result of the task has. We don't know what funktion the task was running on.
+        # preserve=True: without it Huey deletes the result as it reads it, and it is lost if storing it fails.
         return HueyBackgroundTaskClient.huey().result(
-            task_id, blocking=False
+            task_id, blocking=False, preserve=True
         )  # pragma: no cover # Hard to cover, it's just a wrapper for an api call so we can mock it more easily.
+
+    @staticmethod
+    def discard_task_result(task_id: str) -> None:  # pragma: no cover # thin wrapper around the huey api
+        HueyBackgroundTaskClient.huey().delete(task_id)
+
+    @staticmethod
+    def revoke_tasks(task_ids: Collection[str]) -> None:
+        huey = HueyBackgroundTaskClient.huey()
+        # Raw queue entries, since huey.pending() returns nothing for tasks not registered in this process.
+        queued = {huey.serializer.deserialize(raw).id for raw in huey.storage.enqueued_items()}
+        for task_id in queued.intersection(task_ids):
+            huey.revoke_by_id(task_id, revoke_once=True)  # revoke_once: the flag is removed when the task is skipped

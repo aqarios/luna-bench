@@ -6,6 +6,7 @@ from dependency_injector.wiring import Provide, inject
 from returns.pipeline import is_successful
 from returns.result import Failure, Result, Success
 
+from luna_bench._internal.background_tasks import BackgroundAlgorithmRunner, BackgroundTaskContainer
 from luna_bench._internal.dao import DaoContainer, DaoTransaction
 from luna_bench.entities.enums import JobStatus, ResetLevel
 from luna_bench.logging import BenchLogger
@@ -86,6 +87,7 @@ class BenchmarkResetUcImpl(BenchmarkResetUc):
     def __init__(
         self,
         transaction: DaoTransaction = Provide[DaoContainer.transaction],
+        bg_algorithm_runner: BackgroundAlgorithmRunner = Provide[BackgroundTaskContainer.bg_algorithm_runner],
     ) -> None:
         """Initialize the BenchmarkResetUc with a dao transaction.
 
@@ -93,8 +95,28 @@ class BenchmarkResetUcImpl(BenchmarkResetUc):
         ----------
         transaction : DaoTransaction
             The transaction object used to interact with the dao.
+        bg_algorithm_runner : BackgroundAlgorithmRunner
+            Used to revoke the queued tasks of the RUNNING results that are cleared.
         """
         self._transaction = transaction
+        self._bg_algorithm_runner = bg_algorithm_runner
+
+    def _revoke_running_tasks(
+        self, benchmark: BenchmarkEntity, algorithms: list[str], statuses: frozenset[JobStatus] | None
+    ) -> None:
+        """Revoke the queued tasks of RUNNING results about to be cleared; they are queued again, not run twice."""
+        if statuses is not None and JobStatus.RUNNING not in statuses:
+            return
+        self._bg_algorithm_runner.revoke_tasks(
+            [
+                r.task_id
+                for a in benchmark.algorithms
+                if a.name in algorithms
+                for runs in a.results.values()
+                for r in runs
+                if r.status == JobStatus.RUNNING and r.task_id is not None
+            ]
+        )
 
     def _cascade_metrics(
         self,
@@ -148,6 +170,8 @@ class BenchmarkResetUcImpl(BenchmarkResetUc):
             f"Resetting benchmark '{benchmark.name}': {len(algorithms)} algorithm(s), "
             f"{len(metrics)} metric(s), {len(features)} feature(s)"
         )
+
+        self._revoke_running_tasks(benchmark, algorithms, statuses)
 
         with self._transaction as t:
             for name in algorithms:

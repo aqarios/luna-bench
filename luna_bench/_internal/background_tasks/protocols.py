@@ -7,7 +7,7 @@ from luna_model import Solution
 from pydantic import BaseModel
 
 if TYPE_CHECKING:
-    from collections.abc import Generator
+    from collections.abc import Collection, Generator
 
     from luna_bench.custom import BaseAlgorithmAsync, BaseAlgorithmSync
 
@@ -79,11 +79,21 @@ class BackgroundAlgorithmRunner(Protocol):
         task_id: str
             The task id to retrieve the result for.
 
+        The result is kept until ``discard_task_result`` removes it.
+
         Returns
         -------
         Any | None
             The result of the task if available, or None if not yet completed.
         """
+
+    @staticmethod
+    def discard_task_result(task_id: str) -> None:
+        """Remove a task's result, once it has been stored in the database."""
+
+    @staticmethod
+    def revoke_tasks(task_ids: Collection[str]) -> None:
+        """Revoke those of the tasks that are still waiting in the queue, so they never run."""
 
     @staticmethod
     def run_sync(

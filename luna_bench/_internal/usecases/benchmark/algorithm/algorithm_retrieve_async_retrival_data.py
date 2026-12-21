@@ -9,6 +9,7 @@ from pydantic import BaseModel, ValidationError
 from returns.pipeline import is_successful
 from returns.result import Failure, Result, Success
 
+from luna_bench._internal.background_tasks import BackgroundAlgorithmRunner, BackgroundTaskContainer
 from luna_bench._internal.dao import DaoContainer, DaoTransaction
 from luna_bench._internal.domain_models.arbitrary_data_domain import ArbitraryDataDomain
 from luna_bench._internal.mappers.algorithm_mapper import AlgorithmMapper
@@ -34,12 +35,14 @@ class AlgorithmRetrieveAsyncRetrivalDataUcImpl(AlgorithmRetrieveAsyncRetrivalDat
     _transaction: DaoTransaction
     _logger = BenchLogger.get_logger(__name__)
     _background_retrieve_async: BackgroundRetrieveAlgorithmAsyncUc
+    _bg_algorithm_runner: BackgroundAlgorithmRunner
 
     @inject
     def __init__(
         self,
         background_retrieve_async: BackgroundRetrieveAlgorithmAsyncUc,
         transaction: DaoTransaction = Provide[DaoContainer.transaction],
+        bg_algorithm_runner: BackgroundAlgorithmRunner = Provide[BackgroundTaskContainer.bg_algorithm_runner],
     ) -> None:
         """
         Initialize the AlgorithmRunUc with a dao transaction and a registry.
@@ -50,9 +53,12 @@ class AlgorithmRetrieveAsyncRetrivalDataUcImpl(AlgorithmRetrieveAsyncRetrivalDat
             The retrieval algorithm for async solutions.
         transaction : DaoTransaction
             The transaction object used to interact with the dao.
+        bg_algorithm_runner : BackgroundAlgorithmRunner
+            Used to remove a task's result from Huey once it is stored.
         """
         self._transaction = transaction
         self._background_retrieve_async = background_retrieve_async
+        self._bg_algorithm_runner = bg_algorithm_runner
 
     def _apply_async_retrival_data(
         self,
@@ -135,8 +141,11 @@ class AlgorithmRetrieveAsyncRetrivalDataUcImpl(AlgorithmRetrieveAsyncRetrivalDat
                         f"Failed to store the state of algorithm '{a.name}': {result_applied_solution.failure()}"
                     )
                     yield Failure(result_applied_solution.failure())
-                elif r.status == JobStatus.RUNNING:
-                    yield Success((a, r))
+                else:
+                    # Only now that it is stored; on failure Huey keeps it for the next run.
+                    self._bg_algorithm_runner.discard_task_result(r.task_id)  # type: ignore[arg-type] # filtered above
+                    if r.status == JobStatus.RUNNING:
+                        yield Success((a, r))
             elif wait:
                 to_retrieve.append((a, r))
             if wait and to_retrieve:

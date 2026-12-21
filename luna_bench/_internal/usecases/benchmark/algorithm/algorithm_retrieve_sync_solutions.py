@@ -6,7 +6,7 @@ from huey.api import partial
 from returns.pipeline import is_successful
 from returns.result import Failure, Result, Success
 
-from luna_bench._internal.background_tasks import SyncRunPayload
+from luna_bench._internal.background_tasks import BackgroundAlgorithmRunner, BackgroundTaskContainer, SyncRunPayload
 from luna_bench._internal.dao import DaoContainer, DaoTransaction
 from luna_bench._internal.mappers.algorithm_mapper import AlgorithmMapper
 from luna_bench._internal.usecases.benchmark.protocols import (
@@ -29,12 +29,14 @@ class AlgorithmRetrieveSyncSolutionsUcImpl(AlgorithmRetrieveSyncSolutionsUc):
     _transaction: DaoTransaction
     _logger = BenchLogger.get_logger(__name__)
     _background_retrieve_sync: BackgroundRetrieveAlgorithmSyncUc
+    _bg_algorithm_runner: BackgroundAlgorithmRunner
 
     @inject
     def __init__(
         self,
         background_retrieve_sync: BackgroundRetrieveAlgorithmSyncUc,
         transaction: DaoTransaction = Provide[DaoContainer.transaction],
+        bg_algorithm_runner: BackgroundAlgorithmRunner = Provide[BackgroundTaskContainer.bg_algorithm_runner],
     ) -> None:
         """
         Initialize the AlgorithmRetrieveSyncSolutionsUc with a dao transaction and a task to retrieve solutions.
@@ -45,9 +47,12 @@ class AlgorithmRetrieveSyncSolutionsUcImpl(AlgorithmRetrieveSyncSolutionsUc):
             The retrieval algorithm for sync solutions.
         transaction : DaoTransaction
             The transaction object used to interact with the dao.
+        bg_algorithm_runner : BackgroundAlgorithmRunner
+            Used to remove a task's result from Huey once it is stored.
         """
         self._transaction = transaction
         self._background_retrieve_sync = background_retrieve_sync
+        self._bg_algorithm_runner = bg_algorithm_runner
 
     def _apply_solution(
         self,
@@ -120,6 +125,7 @@ class AlgorithmRetrieveSyncSolutionsUcImpl(AlgorithmRetrieveSyncSolutionsUc):
 
                 if not is_successful(result_applied_solution):
                     return Failure(result_applied_solution.failure())
+                self._bg_algorithm_runner.discard_task_result(r.task_id)  # type: ignore[arg-type] # filtered above
             else:
                 to_retrieve.append((a, r))
             if to_retrieve:
