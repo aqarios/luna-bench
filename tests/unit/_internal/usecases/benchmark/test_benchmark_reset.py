@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import logging
 from typing import TYPE_CHECKING
 from unittest.mock import MagicMock
@@ -26,9 +27,55 @@ from tests.unit.fixtures.mock_components import (
 from tests.utils.luna_model import simple_model
 
 if TYPE_CHECKING:
+    from collections.abc import Generator
+
+    from huey import MemoryHuey
+    from luna_model import Model
+    from returns.result import Result
+
     from luna_bench._internal.dao import DaoTransaction
     from luna_bench._internal.usecases.usecase_container import UsecaseContainer
     from tests.unit.fixtures.mock_database import SetupBenchmark
+
+
+@pytest.fixture()
+def real_huey(bg_algorithm_runner: MagicMock, monkeypatch: pytest.MonkeyPatch) -> tuple[MemoryHuey, list[str]]:
+    """Run async algorithms through a real in-memory Huey queue instead of the mocked runner.
+
+    Tasks stay queued until the consumer starts, as in the persistent queue of an interrupted run.
+    Returns the queue and the names of the models every executed task submitted.
+    """
+    from contextlib import contextmanager
+
+    from huey import MemoryHuey
+
+    from luna_bench import _bg_task_container
+    from luna_bench._internal.background_tasks.huey.huey_algorithm_runner import HueyAlgorithmRunner
+    from luna_bench._internal.background_tasks.huey.huey_background_task_client import HueyBackgroundTaskClient
+
+    huey = MemoryHuey()
+    monkeypatch.setattr(HueyBackgroundTaskClient, "_huey", huey)
+    monkeypatch.setattr(HueyAlgorithmRunner, "_async_task", None)
+    for method in ("run_async", "retrieve_task_result"):
+        monkeypatch.setattr(getattr(bg_algorithm_runner, method), "side_effect", getattr(HueyAlgorithmRunner, method))
+
+    @contextmanager
+    def consumer() -> Generator[None]:
+        while task := huey.dequeue():
+            huey.execute(task)
+        yield
+
+    monkeypatch.setattr(_bg_task_container.bg_task_client().consumer, "side_effect", consumer)
+
+    submissions: list[str] = []
+    run_async = MockAsyncAlgorithm.run_async
+
+    def submit(self: MockAsyncAlgorithm, model: Model) -> AsyncReturnData:
+        submissions.append(model.name)
+        return run_async(self, model)
+
+    monkeypatch.setattr(MockAsyncAlgorithm, "run_async", submit)
+    return huey, submissions
 
 
 def _algo(name: str, status: JobStatus) -> AlgorithmEntity:
@@ -598,6 +645,77 @@ class TestBenchmarkReset:
         assert runs[0].status == JobStatus.DONE
         assert runs[0].task_id == "new-task"
         assert runs[0].error is None
+
+    @staticmethod
+    def _interrupted_async_run(transaction: DaoTransaction, huey: MemoryHuey, *, executed: bool) -> str:
+        """Leave a RUNNING async result as an interrupted run does; return the benchmark name.
+
+        Its task is still queued in Huey, or with ``executed`` already run by the consumer.
+        """
+        from luna_bench import Benchmark, _bg_task_container
+
+        bench = Benchmark.create("interrupted")
+        bench.add_model(simple_model("case"))
+        bench.add_algorithm("async", MockAsyncAlgorithm())
+        assert bench.modelset is not None
+        model_id = bench.modelset.models[0].id
+        task_id = _bg_task_container.bg_algorithm_runner().run_async(MockAsyncAlgorithm(), model_id, "async")
+        if executed:
+            huey.execute(huey.dequeue())
+        transaction.algorithm.set_result(
+            bench.name,
+            "async",
+            AlgorithmResultDomain(
+                model_id=model_id, status=JobStatus.RUNNING, error=None, task_id=task_id, retrival_data=None
+            ),
+        ).unwrap()
+        return bench.name
+
+    def test_resume_async_does_not_resubmit_a_task_still_queued(
+        self, real_huey: tuple[MemoryHuey, list[str]], rest_db_each_time: DaoTransaction
+    ) -> None:
+        """A task the consumer never ran is still in Huey's queue; queueing it again sends the job twice."""
+        from luna_bench import Benchmark
+
+        huey, submissions = real_huey
+        name = self._interrupted_async_run(rest_db_each_time, huey, executed=False)
+
+        Benchmark.load(name).run(retry_uncompleted=True)
+
+        assert submissions == ["case"]
+
+    def test_resume_async_keeps_the_huey_result_when_storing_it_fails(
+        self,
+        real_huey: tuple[MemoryHuey, list[str]],
+        rest_db_each_time: DaoTransaction,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """A failed write while resuming must not lose the result read from Huey, or the next retry resubmits."""
+        from luna_bench import Benchmark
+        from luna_bench._internal.dao.algorithm_sql_dao import AlgorithmSqlDao
+        from luna_bench.errors.unknown_error import UnknownLunaBenchError
+
+        huey, submissions = real_huey
+        name = self._interrupted_async_run(rest_db_each_time, huey, executed=True)
+
+        set_result = AlgorithmSqlDao.set_result
+        failing_writes = iter(range(2))  # storing the retrieval data, then storing the error
+
+        def locked_once(
+            benchmark_name: str, algorithm_name: str, result: AlgorithmResultDomain
+        ) -> Result[None, DataNotExistError | UnknownLunaBenchError]:
+            if next(failing_writes, None) is not None:
+                return Failure(UnknownLunaBenchError(RuntimeError("database is locked")))
+            return set_result(benchmark_name, algorithm_name, result)
+
+        monkeypatch.setattr(AlgorithmSqlDao, "set_result", staticmethod(locked_once))
+        with contextlib.suppress(RuntimeError):
+            Benchmark.load(name).run(retry_uncompleted=True)
+        monkeypatch.setattr(AlgorithmSqlDao, "set_result", staticmethod(set_result))
+
+        Benchmark.load(name).run(retry_uncompleted=True)
+
+        assert submissions == ["case"]
 
     def test_reset_preserves_live_modelset_handle(
         self,
